@@ -1,149 +1,110 @@
-# Hallucination-Aware Vision Language System for Medical Report Generation
+# MedVLM: hallucination mitigation in AI-written ultrasound reports
 
-[![Python](https://img.shields.io/badge/Python-3.11-blue?logo=python)](https://python.org)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.1-orange?logo=pytorch)](https://pytorch.org)
-[![HuggingFace](https://img.shields.io/badge/HuggingFace-Transformers-yellow?logo=huggingface)](https://huggingface.co)
-[![Gradio](https://img.shields.io/badge/Demo-Gradio-purple)](https://gradio.app)
-[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+Vision-language models hallucinate when they write medical reports. This project measures how
+often that happens in thyroid ultrasound reports, and compares ways to reduce it.
 
-A multimodal vision-language pipeline that generates radiology-style reports from chest X-ray images, identifies hallucination failure modes, grounds outputs using Grad-CAM attention maps, and automatically corrects hallucinated content through a validation-based correction pipeline.
+> **Research only. Not for clinical use.** The system never approves, edits or sends a
+> report by itself. A medical professional always makes the final decision.
 
-Built on the **IU-Xray** dataset (3,826 real clinical chest X-ray reports from Indiana University) with no PhysioNet approval required.
+## What counts as a hallucination here
 
----
+| Type | Meaning | Flag |
+| --- | --- | --- |
+| Wrong finding | The report contradicts the image | `conflict` |
+| Missing finding | The image shows it, the report leaves it out | `missing` |
+| Unsupported finding | The report states it, but there is no reading to confirm it | `cannot tell` |
 
-## Demo
+Counting missing findings follows Zhu et al. (2025), who group medical hallucinations into
+consistency and completeness errors. They are harder to notice, because nothing on the page
+looks wrong.
 
-![Hallucination-Aware Medical Report Generator](assets/demo.png)
+## How it works
 
-> Real chest X-ray → generated radiology report → Grad-CAM attention overlay → hallucination detection → automatic correction
+1. **Draft.** A vision-language model writes a report from the ultrasound image.
+2. **Read.** The report is split into facts for five features: composition, echogenicity,
+   shape, margin and echogenic foci.
+3. **Check.** A separate image model reads the same five features without seeing the report.
+4. **Mitigate.** Differences become hallucination flags. The model gets one chance to revise
+   its draft, and both versions are kept so the change can be measured.
+5. **Decide.** A medical professional accepts or dismisses every flag.
 
----
+## The experiment
 
-## The problem this solves
+The same model and images, with a different mitigation method each time:
 
-Vision-language models generate plausible-sounding radiology reports but frequently hallucinate — mentioning diseases that aren't actually visible in the image. In a clinical setting this is dangerous. This project builds a full pipeline to:
+| Setup | Mitigation |
+| --- | --- |
+| A | None |
+| B | The model checks its own report |
+| C | A separate image model checks the report, then the model revises |
+| D | Fine-tuning that rewards correct reports over hallucinated ones |
+| E | C and D together |
+| Best case | The model is given the correct findings |
 
-1. Generate reports from X-rays using a fine-tuned vision-language model
-2. Retrieve relevant clinical knowledge to ground the generation
-3. Detect exactly where hallucinations occur and classify them by type
-4. Automatically correct hallucinated content
-5. Evaluate robustness under degraded image conditions
+Main result: hallucinations per report in each setup, and how many correct findings the
+mitigation damaged.
 
----
+## Status
 
-## Hallucination failure modes tracked
+| Part | State |
+| --- | --- |
+| Fact reader and comparison, with tests | Done |
+| Data loading and patient-level splits | Next |
+| Report generation baselines | Planned |
+| Image checker | Planned |
+| Mitigation by checking and revising (B, C) | Planned |
+| Mitigation by fine-tuning (D, E) | Planned |
+| Demo with clinician sign-off | Planned |
 
-| Type | Description |
-|------|-------------|
-| False findings | Disease mentioned in report not present in image |
-| Missed detections | Finding visible in image but absent from report |
-| Attribute mismatches | Disease present in both but negation contradicts |
+**There are no model results yet.** Numbers will appear here only when the output files
+behind them are saved and can be reproduced.
 
----
-
-## Pipeline
-
-```
-IU-Xray chest X-ray
-│
-▼
-CLIP ViT-B/32 vision encoder
-│
-├──► CLIP knowledge retrieval (top-10 from 200-fact corpus)
-│              │
-│              ▼
-│    Purification module (cosine re-rank vs clinical indication → top-5)
-│              │
-▼              ▼
-BLIP-large + LoRA decoder
-│
-▼
-Generated report
-│
-├──► CHAIR metric       (false positive disease rate)
-├──► NLG metrics        (BLEU-1/4, ROUGE-1/2/L)
-├──► Grad-CAM heatmap   (visual grounding overlay)
-├──► ECE calibration    (model confidence under perturbation)
-└──► Correction pipeline (removes hallucinated sentences)
-```
----
-
-## Results (IU-Xray, 500 training steps)
-
-| Metric | Score |
-|--------|-------|
-| BLEU-1 | 0.07 |
-| BLEU-4 | 0.04 |
-| ROUGE-L | 0.08 |
-| CHAIR (clean) | 0.00 |
-| CHAIR (blur degradation) | 0.47 |
-| Hallucination reduction after correction | 22% |
-| Hallucination increase under degraded inputs | ~19% |
-
-> Low NLG scores are expected — the model was trained for 500 steps on CPU with a small
-> knowledge corpus. Architecture and evaluation framework are production-ready.
-> Full training on MIMIC-CXR with GPU yields BLEU-1 ~0.35 per KERM (Zhao et al. 2026).
-
----
-
-## Project structure
-```
-├── configs/default.yaml        # all hyperparameters
-├── data/
-│   ├── dummy.py                # synthetic data generator
-│   ├── preprocess_iu.py        # IU-Xray preprocessor
-│   └── data.md                 # dataset download instructions
-├── src/
-│   ├── dataset.py              # PyTorch Dataset
-│   ├── get_knowledge.py        # CLIP retrieval + purification
-│   ├── report.py               # BLIP-large + LoRA
-│   └── eval.py                 # CHAIR, NLG, Grad-CAM, ECE, corrector
-├── scripts/
-│   ├── train.py
-│   ├── evaluate.py
-│   └── robustness.py           # degradation + ECE analysis
-├── webapp/components/app.py    # Gradio demo
-└── tests/pipeline.py
-```
----
-
-## Quickstart
+## Try it
 
 ```bash
 git clone https://github.com/aashshahh/MedVLM-HallucinationAware
 cd MedVLM-HallucinationAware
 python -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
+pytest
+python scripts/check_report.py \
+  "Solid isoechoic nodule with smooth margin. No echogenic foci." \
+  "Solid hypoechoic nodule, taller than wide, smooth margin. Punctate echogenic foci."
 ```
 
-**Option A — no data download needed:**
-```bash
-python data/dummy.py
+```
+[conflict] echogenicity: report says 'isoechoic', source says 'hypoechoic'
+[missing] shape: report says 'not mentioned', source says 'taller than wide'
+[conflict] echogenic foci: report says 'none', source says 'punctate'
+A medical professional must review this report and make the final decision.
 ```
 
-**Option B — real IU-Xray data (public, no account needed):**
-```bash
-curl -O https://openi.nlm.nih.gov/imgs/collections/NLMCXR_png.tgz
-curl -O https://openi.nlm.nih.gov/imgs/collections/NLMCXR_reports.tgz
-mkdir -p data/iu-xray/images data/iu-xray/reports
-tar -xzf NLMCXR_png.tgz -C data/iu-xray/images/
-tar -xzf NLMCXR_reports.tgz -C data/iu-xray/reports/
-python data/preprocess_iu.py
+The second text stands in for the image checker, which comes in a later step.
+
+## Project structure
+
+```
+src/facts.py              reads a report into facts and compares two sets of facts
+src/eval.py               BLEU, ROUGE and calibration error
+scripts/check_report.py   compares two texts from the command line
+tests/                    unit tests
+data/README.md            where to get the data
 ```
 
-**Then:**
-```bash
-python scripts/train.py
-python scripts/evaluate.py
-python scripts/robustness.py
-python webapp/components/app.py
-```
+## History
 
----
+This began as a chest X-ray prototype, kept under the tag `v0-xray`. It had a simulated
+Grad-CAM, a corrector that could delete true findings, and results with no saved output
+files, so none of its numbers are repeated here. The tests cover the reading and scoring
+mistakes found in it.
 
 ## References
 
-- Zhao et al. (2026) — KERM: Hallucination Mitigating for Medical Report Generation. [arXiv:2601.15745](https://arxiv.org/abs/2601.15745)
-- Gu et al. (2025) — MedVH: Systematic Evaluation of Hallucination in Medical LVLMs. [Advanced Intelligent Systems](https://doi.org/10.1002/aisy.202500255)
-- Hartsock & Rasool (2024) — Vision-Language Models for Medical Report Generation. [Frontiers in AI](https://doi.org/10.3389/frai.2024.1430984)
+- Gu et al. (2025), [MedVH](https://doi.org/10.1002/aisy.202500255)
+- Zhu et al. (2025), [Can We Trust AI Doctors?](https://aclanthology.org/2025.findings-acl.350)
+- Zhao et al. (2026), [KERM](https://arxiv.org/abs/2601.15745)
+- Hartsock and Rasool (2024), [Vision-language models for medical report generation](https://doi.org/10.3389/frai.2024.1430984)
+
+## License
+
+MIT for the code. Each dataset has its own terms.

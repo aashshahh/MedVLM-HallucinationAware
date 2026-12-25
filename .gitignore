@@ -1,16 +1,21 @@
 venv/
 __pycache__/
+.pytest_cache/
 *.pyc
 *.pyo
 .env
-*.pt
-*.pth
-checkpoints/
-outputs/
-data/iu-xray/images/
-data/mimic-cxr/images/
-data/mimic-cxr/
-NLMCXR_*.tgz
 .DS_Store
+.gradio/
 wandb/
 *.egg-info/
+
+# models and outputs
+*.pt
+*.pth
+*.safetensors
+checkpoints/
+outputs/
+
+# patient data never goes into git
+data/raw/
+data/processed/
